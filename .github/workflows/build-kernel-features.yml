@@ -1,4 +1,4 @@
-name: Build kernel with Re:Kernel and KPatch-Next
+name: Build the kernel
 run-name: Build ${{ inputs.device }} (${{ inputs.mode }}) +${{ inputs.integrations }}
 
 on:
