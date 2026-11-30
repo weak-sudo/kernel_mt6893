@@ -104,7 +104,8 @@ jobs:
           printf '%s\n' "$toolchains/clang/bin" "$toolchains/gcc-arm64/bin" \
             "$toolchains/gcc-arm32/bin" >> "$GITHUB_PATH"
           printf 'LD_LIBRARY_PATH=%s\n' "$toolchains/clang/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
-                - name: Install arm64 bare-metal toolchain (kpimg / KPM)
+
+      - name: Install arm64 bare-metal toolchain (kpimg / KPM)
         if: contains(inputs.integrations, 'kpatch')
         shell: bash
         run: |
