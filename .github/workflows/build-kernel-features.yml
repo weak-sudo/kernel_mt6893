@@ -1,0 +1,218 @@
+name: Build kernel with Re:Kernel and KPatch-Next
+run-name: Build ${{ inputs.device }} (${{ inputs.mode }}) +${{ inputs.integrations }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      device:
+        description: Device
+        type: choice
+        required: true
+        default: chopin
+        options:
+          - chopin
+          - ares
+      mode:
+        description: 'Kernel mode (stock, BakaSU only, or BakaSU with SUSFS)'
+        type: choice
+        required: true
+        default: stock
+        options:
+          - stock
+          - bakasu
+          - susfs
+      integrations:
+        description: 'Feature set to build'
+        type: choice
+        required: true
+        default: rekernel+kpatch
+        options:
+          - rekernel
+          - kpatch
+          - rekernel+kpatch
+      droidspaces:
+        description: Enable Droidspaces-OSS kernel support
+        type: boolean
+        default: false
+      rekernel_ref:
+        description: 'Re:Kernel tag or branch (defaults to 11.7)'
+        type: string
+        required: false
+      kpatch_ref:
+        description: 'KPatch-Next branch, tag or SHA (defaults to main)'
+        type: string
+        required: false
+      kpms:
+        description: 'Comma separated KPM demo names to embed (hello,inlinehook,syscallhook)'
+        type: string
+        required: false
+        default: 'hello'
+      strict_warnings:
+        description: 'Treat kernel warnings as errors (turn off if the first run fails on -Werror)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  REKERNEL_REF: ${{ inputs.rekernel_ref || '11.7' }}
+  KP_REF: ${{ inputs.kpatch_ref || 'main' }}
+  KP_TARGET_COMPILE: ${{ github.workspace }}/arm-gnu-toolchain-12.2.rel1-x86_64-aarch64-none-elf/bin/aarch64-none-elf-
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential flex libelf-dev libssl-dev \
+            cmake zlib1g-dev gzip file
+
+      - name: Install Android toolchains
+        shell: bash
+        env:
+          CLANG_ARCHIVE_URL: https://github.com/seriaTvT/kernel-builder-chopin/releases/download/Toolchain/linux-x86-bd96dfe349c962681f0e5388af874c771ef96670-clang-r416183b.tar.gz
+          CLANG_ARCHIVE_SHA256: 8a64ffddacd89b838fdf34c2944f4350b734ffb987ccbf8d476fc34dc6eb56c5
+        run: |
+          toolchains="$RUNNER_TEMP/toolchains"
+          mkdir -p "$toolchains/clang"
+          curl --fail --location --retry 3 --output "$toolchains/clang.tar.gz" "$CLANG_ARCHIVE_URL"
+          printf '%s  %s\n' "$CLANG_ARCHIVE_SHA256" "$toolchains/clang.tar.gz" | sha256sum -c -
+          tar -xf "$toolchains/clang.tar.gz" -C "$toolchains/clang"
+          rm "$toolchains/clang.tar.gz"
+
+          checkout_gcc() {
+            local name=$1 repository=$2 commit=$3
+            git init --quiet "$toolchains/$name"
+            git -C "$toolchains/$name" fetch --depth=1 "$repository" "$commit"
+            git -C "$toolchains/$name" checkout --quiet --detach FETCH_HEAD
+          }
+
+          checkout_gcc gcc-arm64 \
+            https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9 \
+            5e030eafe024784a73cdf47e6936ac0dbfc763dc
+          checkout_gcc gcc-arm32 \
+            https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9 \
+            111258a10e017f067b27e6cfcea7619d753f3309
+          printf '%s\n' "$toolchains/clang/bin" "$toolchains/gcc-arm64/bin" \
+            "$toolchains/gcc-arm32/bin" >> "$GITHUB_PATH"
+          printf 'LD_LIBRARY_PATH=%s\n' "$toolchains/clang/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+
+      - name: Install arm64 bare-metal toolchain (kpimg / KPM)
+        if: contains(inputs.integrations, 'kpatch')
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --output aarch64-none-elf.tar.xz \
+            https://armkeil.blob.core.windows.net/developer/Files/downloads/gnu/12.2.rel1/binrel/arm-gnu-toolchain-12.2.rel1-x86_64-aarch64-none-elf.tar.xz
+          tar -xJf aarch64-none-elf.tar.xz
+          "${KP_TARGET_COMPILE}gcc" --version | head -1
+
+      - name: Apply Re:Kernel integration
+        if: contains(inputs.integrations, 'rekernel')
+        shell: bash
+        env:
+          REKERNEL_REF: ${{ env.REKERNEL_REF }}
+        run: |
+          bash scripts/prepare-rekernel.sh apply
+          bash scripts/prepare-rekernel.sh verify
+          git add -A
+          git diff --cached --stat
+
+      - name: Build KPatch-Next components
+        if: contains(inputs.integrations, 'kpatch')
+        shell: bash
+        env:
+          KP_REF: ${{ env.KP_REF }}
+          KP_TARGET_COMPILE: ${{ env.KP_TARGET_COMPILE }}
+        run: bash scripts/prepare-kpatch-next.sh build-tools
+
+      - name: Build kernel
+        id: compile
+        shell: bash
+        env:
+          DEVICE: ${{ inputs.device }}
+          MODE: ${{ inputs.mode }}
+          DROIDSPACES: ${{ inputs.droidspaces }}
+          INTEGRATIONS: ${{ inputs.integrations }}
+          WERROR: ${{ inputs.strict_warnings }}
+          REKERNEL_REF: ${{ env.REKERNEL_REF }}
+          KP_REF: ${{ env.KP_REF }}
+        run: |
+          bash scripts/build-with-features.sh "$DEVICE" "$MODE" "$RUNNER_TEMP/kernel-out" 2>&1 |
+            tee "$RUNNER_TEMP/kernel-build.log"
+
+      - name: Report resulting configuration
+        shell: bash
+        run: |
+          {
+            echo '### ${{ inputs.device }} / ${{ inputs.mode }} / ${{ inputs.integrations }}'
+            echo '```'
+            grep -E '^CONFIG_(REKERNEL|KALLSYMS|KALLSYMS_ALL|DEBUG_KERNEL|IKCONFIG|IKCONFIG_PROC|FREEZER|CGROUP_FREEZER|KSU)' \
+              "$RUNNER_TEMP/kernel-out/.config" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Inject KPatch-Next into the built image
+        if: contains(inputs.integrations, 'kpatch')
+        shell: bash
+        env:
+          KPMS: ${{ inputs.kpms }}
+        run: |
+          bash scripts/prepare-kpatch-next.sh patch-image \
+            "$RUNNER_TEMP/kernel-out/arch/arm64/boot/Image.gz-dtb" \
+            "$RUNNER_TEMP/kernel-patched"
+          cp "$RUNNER_TEMP/kernel-patched/Image.kpatch.gz" \
+            "$RUNNER_TEMP/kernel-out/arch/arm64/boot/Image.gz-dtb.kpatch"
+          {
+            echo '### KPatch-Next'
+            echo '```'
+            cat "$RUNNER_TEMP/kernel-patched/kpatch-info.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stage artifacts
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/kernel-out"
+          mkdir -p "$out/features"
+          cp "$out/.config" "$out/features/kernel.config"
+          [[ -f "$RUNNER_TEMP/kernel-patched/Image.kpatch" ]] &&
+            cp "$RUNNER_TEMP/kernel-patched/Image.kpatch" "$out/features/Image.kpatch"
+          [[ -f "$RUNNER_TEMP/kernel-patched/kpatch-info.txt" ]] &&
+            cp "$RUNNER_TEMP/kernel-patched/kpatch-info.txt" "$out/features/"
+          for f in kpimg kpimg.elf kptools kpatch; do
+            [[ -f ".kpatch-next/$f" ]] && cp ".kpatch-next/$f" "$out/features/"
+          done
+          for kpm in .kpatch-next/*.kpm; do
+            [[ -f "$kpm" ]] && cp "$kpm" "$out/features/"
+          done
+          ( cd "$out/features" && sha256sum * > SHA256SUMS.txt ) || true
+          ls -l "$out/features"
+
+      - name: Upload kernel
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.device }}-${{ inputs.mode }}-${{ inputs.integrations }}${{ inputs.droidspaces && '-droidspaces' || '' }}-${{ github.sha }}
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/kernel-out/arch/arm64/boot/Image.gz-dtb
+            ${{ runner.temp }}/kernel-out/arch/arm64/boot/Image.gz-dtb.kpatch
+            ${{ runner.temp }}/kernel-out/build-info.txt
+            ${{ runner.temp }}/kernel-out/features
+            ${{ runner.temp }}/kernel-build.log
+
+      - name: Upload failed build log
+        if: failure() && steps.compile.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.device }}-${{ inputs.mode }}-${{ inputs.integrations }}-failed-build-log
+          path: ${{ runner.temp }}/kernel-build.log
