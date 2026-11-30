@@ -1,11 +1,11 @@
-name: Build the kernel
-run-name: Build ${{ inputs.device }} (${{ inputs.mode }}) +${{ inputs.integrations }}
+name: Chopin 内核构建 / Chopin kernel build
+run-name: Chopin 内核构建（${{ inputs.mode }} / ${{ inputs.integrations }}）· Chopin kernel build
 
 on:
   workflow_dispatch:
     inputs:
       device:
-        description: Device
+        description: 设备型号 / Device
         type: choice
         required: true
         default: chopin
@@ -13,7 +13,7 @@ on:
           - chopin
           - ares
       mode:
-        description: 'Kernel mode (stock, BakaSU only, or BakaSU with SUSFS)'
+        description: '内核模式 / Kernel mode（stock=原版、bakasu=仅 BakaSU、susfs=BakaSU+SUSFS）'
         type: choice
         required: true
         default: stock
@@ -22,7 +22,7 @@ on:
           - bakasu
           - susfs
       integrations:
-        description: 'Feature set to build'
+        description: '集成功能 / Features to integrate'
         type: choice
         required: true
         default: rekernel+kpatch
@@ -31,24 +31,24 @@ on:
           - kpatch
           - rekernel+kpatch
       droidspaces:
-        description: Enable Droidspaces-OSS kernel support
+        description: 启用 Droidspaces-OSS 容器支持 / Enable Droidspaces-OSS
         type: boolean
         default: false
       rekernel_ref:
-        description: 'Re:Kernel tag or branch (defaults to 11.7)'
+        description: 'Re:Kernel 版本 / Version（留空默认 11.7）'
         type: string
         required: false
       kpatch_ref:
-        description: 'KPatch-Next branch, tag or SHA (defaults to main)'
+        description: 'KPatch-Next 版本 / Version（留空默认 main）'
         type: string
         required: false
       kpms:
-        description: 'Comma separated KPM demo names to embed (hello,inlinehook,syscallhook)'
+        description: '要嵌入的 KPM 模块名，逗号分隔 / KPM names to embed（可选 hello, inlinehook, syscallhook）'
         type: string
         required: false
         default: 'hello'
       strict_warnings:
-        description: 'Treat kernel warnings as errors (turn off if the first run fails on -Werror)'
+        description: '把警告当错误 / Treat warnings as errors（首次运行失败请取消勾选）'
         type: boolean
         default: false
 
@@ -73,7 +73,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential flex libelf-dev libssl-dev \
-            cmake zlib1g-dev gzip file
+            cmake zlib1g-dev gzip file zip
 
       - name: Install Android toolchains
         shell: bash
@@ -104,8 +104,7 @@ jobs:
           printf '%s\n' "$toolchains/clang/bin" "$toolchains/gcc-arm64/bin" \
             "$toolchains/gcc-arm32/bin" >> "$GITHUB_PATH"
           printf 'LD_LIBRARY_PATH=%s\n' "$toolchains/clang/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
-
-      - name: Install arm64 bare-metal toolchain (kpimg / KPM)
+                - name: Install arm64 bare-metal toolchain (kpimg / KPM)
         if: contains(inputs.integrations, 'kpatch')
         shell: bash
         run: |
@@ -121,10 +120,22 @@ jobs:
         env:
           REKERNEL_REF: ${{ env.REKERNEL_REF }}
         run: |
-          bash scripts/prepare-rekernel.sh apply
-          bash scripts/prepare-rekernel.sh verify
+          set -o pipefail
+          bash scripts/prepare-rekernel.sh apply 2>&1 |
+            tee "$RUNNER_TEMP/rekernel-apply.log"
+          bash scripts/prepare-rekernel.sh verify 2>&1 |
+            tee "$RUNNER_TEMP/rekernel-verify.log"
           git add -A
           git diff --cached --stat
+          {
+            echo '### Re:Kernel integration'
+            echo '```'
+            cat "$RUNNER_TEMP/rekernel-apply.log"
+            echo '```'
+            echo '```'
+            cat "$RUNNER_TEMP/rekernel-verify.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build KPatch-Next components
         if: contains(inputs.integrations, 'kpatch')
@@ -178,6 +189,18 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Package AnyKernel3 zip
+        shell: bash
+        env:
+          DEVICE: ${{ inputs.device }}
+          MODE: ${{ inputs.mode }}
+          INTEGRATIONS: ${{ inputs.integrations }}
+        run: |
+          image="$RUNNER_TEMP/kernel-out/arch/arm64/boot/Image.gz-dtb"
+          bash scripts/make-ak3.sh "$image" "$RUNNER_TEMP/kernel-out/features" \
+            "$DEVICE" "$DEVICE $MODE $INTEGRATIONS kernel"
+          ls -l "$RUNNER_TEMP/kernel-out/features"
+
       - name: Stage artifacts
         shell: bash
         run: |
@@ -208,6 +231,8 @@ jobs:
             ${{ runner.temp }}/kernel-out/arch/arm64/boot/Image.gz-dtb.kpatch
             ${{ runner.temp }}/kernel-out/build-info.txt
             ${{ runner.temp }}/kernel-out/features
+            ${{ runner.temp }}/rekernel-apply.log
+            ${{ runner.temp }}/rekernel-verify.log
             ${{ runner.temp }}/kernel-build.log
 
       - name: Upload failed build log
