@@ -46,7 +46,7 @@ on:
         description: '要嵌入的 KPM 模块名，逗号分隔 / KPM names to embed（可选 hello, inlinehook, syscallhook）'
         type: string
         required: false
-        default: 'hello'
+        default: ''
       strict_warnings:
         description: '把警告当错误 / Treat warnings as errors（首次运行失败请取消勾选）'
         type: boolean
@@ -58,7 +58,7 @@ permissions:
 env:
   REKERNEL_REF: ${{ inputs.rekernel_ref || '11.7' }}
   KP_REF: ${{ inputs.kpatch_ref || 'main' }}
-    KP_TARGET_COMPILE: ${{ runner.temp }}/arm-gnu-toolchain-12.2.rel1-x86_64-aarch64-none-elf/bin/aarch64-none-elf-
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -112,7 +112,10 @@ jobs:
           curl --fail --location --retry 3 --output aarch64-none-elf.tar.xz \
             https://armkeil.blob.core.windows.net/developer/Files/downloads/gnu/12.2.rel1/binrel/arm-gnu-toolchain-12.2.rel1-x86_64-aarch64-none-elf.tar.xz
           tar -xJf aarch64-none-elf.tar.xz
-          "${KP_TARGET_COMPILE}gcc" --version | head -1
+          tc="$RUNNER_TEMP/arm-gnu-toolchain-12.2.rel1-x86_64-aarch64-none-elf/bin/aarch64-none-elf-"
+          test -x "${tc}gcc" || { echo "toolchain gcc missing at ${tc}gcc"; exit 1; }
+          "${tc}gcc" --version | head -1
+          printf 'KP_TARGET_COMPILE=%s\n' "$tc" >> "$GITHUB_ENV"
 
       - name: Apply Re:Kernel integration
         if: contains(inputs.integrations, 'rekernel')
