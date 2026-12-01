@@ -25,11 +25,11 @@ on:
         description: '集成功能 / Features to integrate'
         type: choice
         required: true
-        default: re_kernel+kpatch
+        default: rekernel+kpatch
         options:
-          - re_kernel
+          - rekernel
           - kpatch
-          - re_kernel+kpatch
+          - rekernel+kpatch
       droidspaces:
         description: 启用 Droidspaces-OSS 容器支持 / Enable Droidspaces-OSS
         type: boolean
