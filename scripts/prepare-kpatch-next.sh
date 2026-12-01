@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-3.0-only
 # Build KPatch-Next components and inject kpimg into the built kernel Image.
 #
 # Usage:
@@ -91,13 +91,27 @@ patch_image() {
 
     mkdir -p "$outdir"
 
-    # kptools always wants a raw Image, so unwrap gzip payloads first.
-    # Detect by magic bytes rather than relying on the file(1) utility.
+    # Image.gz-dtb is gzip(Image) followed by an appended DTB blob. gzip -dc
+    # silently drops that DTB (exit code 2, "trailing garbage ignored"), so
+    # split the stream precisely and keep the tail for re-appending later.
     if [[ "$(head -c2 "$image" | od -An -tx1 | tr -d ' \n')" == "1f8b" ]]; then
-        gzip -dc "$image" > "$outdir/Image.raw"
-        printf 'decompressed gzip payload\n'
+        python3 - "$image" "$outdir" <<'SPLITPY'
+import sys, zlib, os
+src, outdir = sys.argv[1], sys.argv[2]
+data = open(src, 'rb').read()
+d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+img = d.decompress(data)
+consumed = len(data) - len(d.unused_data)
+open(os.path.join(outdir, 'Image.raw'), 'wb').write(img)
+tail = data[consumed:]
+with open(os.path.join(outdir, 'dtb.tail'), 'wb') as f:
+    f.write(tail)
+print('split: image=%d bytes, dtb=%d bytes' % (len(img), len(tail)))
+SPLITPY
     else
         cp "$image" "$outdir/Image.raw"
+        : > "$outdir/dtb.tail"
+        printf 'input is not gzip, using image as-is\n'
     fi
 
     local dumped
@@ -126,6 +140,10 @@ patch_image() {
     "$kptools" "${args[@]}"
     "$kptools" -l -i "$outdir/Image.kpatch" | tee "$outdir/kpatch-info.txt"
     gzip -9fc "$outdir/Image.kpatch" > "$outdir/Image.kpatch.gz"
+    if [[ -s "$outdir/dtb.tail" ]]; then
+        cat "$outdir/Image.kpatch.gz" "$outdir/dtb.tail" > "$outdir/Image.kpatch.gz-dtb"
+        printf 're-appended %s bytes of DTB\n' "$(stat -c%s "$outdir/dtb.tail")"
+    fi
     printf 'patched image: %s\n' "$outdir/Image.kpatch"
 }
 
