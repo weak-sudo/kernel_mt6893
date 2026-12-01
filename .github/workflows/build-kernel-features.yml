@@ -160,6 +160,7 @@ jobs:
           REKERNEL_REF: ${{ env.REKERNEL_REF }}
           KP_REF: ${{ env.KP_REF }}
         run: |
+          set -o pipefail
           bash scripts/build-with-features.sh "$DEVICE" "$MODE" "$RUNNER_TEMP/kernel-out" 2>&1 |
             tee "$RUNNER_TEMP/kernel-build.log"
 
