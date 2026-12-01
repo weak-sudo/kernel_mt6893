@@ -1,15 +1,15 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-3.0-only
 # Build a device kernel once, with the requested feature fragments merged
 # before the single compile pass.
 #
-# Usage: build-with-features.sh {chopin|ares} {stock|bakasu|susfs} OUTPUT_DIR
+# Usage: build-with-features.sh {chopin|ares} {stock|bakasu|susfs|sukisu} OUTPUT_DIR
 #
 # INTEGRATIONS: rekernel | kpatch | rekernel+kpatch | "" (none)
 set -euo pipefail
 
 if [[ $# != 3 ]]; then
-    printf 'Usage: %s {chopin|ares} {stock|bakasu|susfs} OUTPUT_DIR\n' "$0" >&2
+    printf 'Usage: %s {chopin|ares} {stock|bakasu|susfs|sukisu} OUTPUT_DIR\n' "$0" >&2
     exit 2
 fi
 
@@ -23,12 +23,13 @@ device=$1
 mode=$2
 output=$(realpath -m "$3")
 integrations=${INTEGRATIONS:-}
+localversion=${LOCALVERSION:-}
 case "$device" in
     chopin|ares) ;;
     *) printf 'Unsupported device: %s\n' "$device" >&2; exit 2 ;;
 esac
 case "$mode" in
-    stock|bakasu|susfs) ;;
+    stock|bakasu|susfs|sukisu) ;;
     *) printf 'Unsupported build mode: %s\n' "$mode" >&2; exit 2 ;;
 esac
 
@@ -37,12 +38,20 @@ exec 9> .build.lock
 flock 9
 
 unset KBUILD_KSU
-bakasu_commit=none
-if [[ "$mode" != stock ]]; then
-    sh scripts/prepare-bakasu.sh
-    export KBUILD_KSU=1
-    bakasu_commit=$(git -C drivers/kernelsu rev-parse HEAD)
-fi
+root_commit=none
+case "$mode" in
+    bakasu|susfs)
+        sh scripts/prepare-bakasu.sh
+        export KBUILD_KSU=1
+        root_commit=$(git -C drivers/kernelsu rev-parse HEAD)
+        ;;
+    sukisu)
+        # SukiSU builtin owns drivers/kernelsu; it must not coexist with BakaSU.
+        bash scripts/prepare-sukisu.sh apply
+        export KBUILD_KSU=1
+        root_commit=$(git -C .sukisu rev-parse HEAD)
+        ;;
+esac
 
 mkdir -p "$output"
 kmake=(make O="$output" ARCH=arm64 CC=clang LD=ld.lld
@@ -58,6 +67,9 @@ if [[ "$droidspaces" == true ]]; then
 fi
 # integrations is a "+"-separated list, so translate it into a comma list
 # before glob matching; "rekernel+kpatch" must match both patterns.
+# Accept the re_kernel spelling too, so a typo in the workflow input cannot
+# silently drop the Re:Kernel patch.
+integrations=${integrations//re_kernel/rekernel}
 integration_list=",${integrations//+/,},"
 case "$integration_list" in
     *,rekernel,*) fragments+=(arch/arm64/configs/rekernel.config) ;;
@@ -79,8 +91,31 @@ if [[ "$mode" == stock ]]; then
         printf 'Stock config unexpectedly enables BakaSU\n' >&2
         exit 1
     fi
+elif [[ "$mode" == sukisu ]]; then
+    bash scripts/configure-sukisu.sh "$output/.config" "${kmake[@]}"
 else
     bash scripts/configure-bakasu.sh "$output/.config" "$mode" "${kmake[@]}"
+fi
+
+# Optional custom kernel name suffix. CONFIG_LOCALVERSION is appended to the
+# version string, so "MyKernel" yields 4.14.357-openela-MyKernel[-g<sha>].
+if [[ -n "$localversion" ]]; then
+    case "$localversion" in
+        -*) lv=$localversion ;;
+        *)  lv="-$localversion" ;;
+    esac
+    # scripts/config appends to the final line when .config has no trailing
+    # newline, silently gluing the option onto the previous entry.
+    if [[ -s "$output/.config" ]] && [[ -n "$(tail -c1 "$output/.config")" ]]; then
+        printf '\n' >> "$output/.config"
+    fi
+    scripts/config --file "$output/.config" --set-str LOCALVERSION "$lv"
+    "${kmake[@]}" olddefconfig
+    if ! grep -Fxq "CONFIG_LOCALVERSION=\"$lv\"" "$output/.config"; then
+        printf 'Failed to set CONFIG_LOCALVERSION to %s\n' "$lv" >&2
+        exit 1
+    fi
+    printf 'kernel name suffix: %s\n' "$lv"
 fi
 
 # Every requested feature must survive olddefconfig/configure-bakasu, or the
@@ -116,9 +151,11 @@ fi
 "${kmake[@]}" -j"$jobs" Image.gz-dtb
 test -s "$output/arch/arm64/boot/Image.gz-dtb"
 
+kernel_release=$(cat "$output/include/config/kernel.release" 2>/dev/null || echo unknown)
 {
-    printf 'device=%s\nmode=%s\nintegrations=%s\nkernel_commit=%s\nbakasu_commit=%s\ndroidspaces=%s\n' \
-        "$device" "$mode" "$integrations" "$(git rev-parse HEAD)" "$bakasu_commit" "$droidspaces"
-    grep -E '^CONFIG_(REKERNEL|KALLSYMS|KALLSYMS_ALL|DEBUG_KERNEL|IKCONFIG|FREEZER|CGROUP_FREEZER|KSU)=' \
+    printf 'device=%s\nmode=%s\nintegrations=%s\nkernel_commit=%s\nroot_commit=%s\ndroidspaces=%s\nkernel_release=%s\nlocalversion=%s\n' \
+        "$device" "$mode" "$integrations" "$(git rev-parse HEAD)" "$root_commit" "$droidspaces" \
+        "$kernel_release" "$localversion"
+    grep -E '^CONFIG_(REKERNEL|KALLSYMS|KALLSYMS_ALL|DEBUG_KERNEL|IKCONFIG|FREEZER|CGROUP_FREEZER|KSU|KSU_SUSFS|THREAD_INFO_IN_TASK|LOCALVERSION)=' \
         "$output/.config" | sort
 } > "$output/build-info.txt"
