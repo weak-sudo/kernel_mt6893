@@ -16,7 +16,7 @@ on:
         description: '内核模式 / Kernel mode（stock=原版、bakasu=仅 BakaSU、susfs=BakaSU+SUSFS）'
         type: choice
         required: true
-        default: stock
+        default: susfs
         options:
           - stock
           - bakasu
@@ -25,11 +25,11 @@ on:
         description: '集成功能 / Features to integrate'
         type: choice
         required: true
-        default: rekernel+kpatch
+        default: re_kernel+kpatch
         options:
-          - rekernel
+          - re_kernel
           - kpatch
-          - rekernel+kpatch
+          - re_kernel+kpatch
       droidspaces:
         description: 启用 Droidspaces-OSS 容器支持 / Enable Droidspaces-OSS
         type: boolean
@@ -43,7 +43,7 @@ on:
         type: string
         required: false
       kpms:
-        description: '要嵌入的 KPM 模块名，逗号分隔 / KPM names to embed（可选 hello, inlinehook, syscallhook）'
+        description: '要嵌入的 KPM 模块名，逗号分隔 / KPM names to embed 默认空白（可选 hello, inlinehook, syscallhook）'
         type: string
         required: false
         default: ''
@@ -54,11 +54,11 @@ on:
       ak3_only:
         description: '只上传 AK3 刷机包，跳过完整内核产物 / Upload AK3 zip only (skip full artifacts)'
         type: boolean
-        default: false
+        default: true
       upload_logs:
         description: '上传构建日志（成功时也上传）/ Upload build logs even on success'
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
