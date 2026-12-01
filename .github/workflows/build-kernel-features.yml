@@ -1,4 +1,4 @@
-name: Chopin 内核构建 / Chopin kernel build
+name: Chopin/Area 内核构建 / Chopin/Ares kernel build
 run-name: Chopin 内核构建（${{ inputs.mode }} / ${{ inputs.integrations }}）· Chopin kernel build
 
 on:
