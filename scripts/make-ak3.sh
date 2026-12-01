@@ -1,8 +1,11 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: GPL-3.0-only
 # Package a built kernel image into a flashable AnyKernel3 zip.
 #
-# Usage: make-ak3.sh <image.gz-dtb> <outdir> <device> [kernel-string]
+# Usage: make-ak3.sh <image.gz-dtb> <outdir> <device> [kernel-string] [tag]
+#
+# tag is appended to the produced file name, e.g. "rekernel+kpatch" yields
+# chopin-AnyKernel3-rekernel+kpatch.zip.
 #
 # The AK3 template is pinned so packaging stays reproducible.
 set -euo pipefail
@@ -11,6 +14,7 @@ image=${1:?usage: make-ak3.sh <image.gz-dtb> <outdir> <device> [kernel-string]}
 outdir=${2:?missing outdir}
 device=${3:?missing device}
 kernel_string=${4:-"Re:Kernel kernel for $device"}
+tag=${5:-}
 
 AK3_REPO=${AK3_REPO:-https://github.com/osm0sis/AnyKernel3}
 AK3_REF=${AK3_REF:-master}
@@ -73,9 +77,9 @@ open(path, "w").write(new)
 PY
 
 # MTK devices expose boot through the by-name symlink.
-python3 - "$stage/anykernel.sh" <<'PY'
+python3 - "$stage/anykernel.sh" "$device" <<'PY'
 import re, sys
-path = sys.argv[1]
+path, device = sys.argv[1], sys.argv[2]
 src = open(path).read()
 block = """# boot shell variables
 BLOCK=/dev/block/by-name/boot;
@@ -92,7 +96,11 @@ PY
 chmod 755 "$stage/anykernel.sh"
 find "$stage/META-INF" -type f -exec chmod 644 {} +
 
-zip_name="${device}-AK3.zip"
+if [[ -n "$tag" ]]; then
+    zip_name="${device}-AnyKernel3-${tag}.zip"
+else
+    zip_name="${device}-AnyKernel3.zip"
+fi
 rm -f "$outdir/$zip_name"
 ( cd "$stage" && zip -rq "$outdir/$zip_name" . -x '*.git*' )
 
