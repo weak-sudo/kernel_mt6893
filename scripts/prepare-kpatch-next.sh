@@ -114,11 +114,17 @@ SPLITPY
         printf 'input is not gzip, using image as-is\n'
     fi
 
+    # Keep kptools diagnostics visible: a silent failure here is impossible
+    # to debug from CI logs.
+    local dump_log="$outdir/kptools-dump.log"
+    "$kptools" -d -i "$outdir/Image.raw" > "$dump_log" 2>&1 || true
     local dumped
-    dumped=$("$kptools" -d -i "$outdir/Image.raw" 2>/dev/null | wc -l)
+    dumped=$(wc -l < "$dump_log")
     printf 'kallsyms entries: %s\n' "$dumped"
     if (( dumped < 100000 )); then
         printf 'kallsyms table far too small (%s); CONFIG_KALLSYMS_ALL is not active\n' "$dumped" >&2
+        printf 'kptools output follows:\n' >&2
+        tail -20 "$dump_log" >&2
         return 1
     fi
 
