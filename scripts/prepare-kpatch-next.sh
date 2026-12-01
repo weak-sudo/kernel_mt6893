@@ -14,17 +14,30 @@ KP_TARGET_COMPILE=${KP_TARGET_COMPILE:-}
 KPMS=${KPMS:-}
 
 fetch_kpatch_next() {
-    [[ -d "$KP_DIR/.git" ]] && return 0
+    # Reuse the checkout only when it matches the requested ref, otherwise a
+    # changed KP_REF would silently keep building the old source.
+    local stamp="$KP_DIR/.kp_stamp"
+    if [[ -d "$KP_DIR/.git" && -f "$stamp" && "$(cat "$stamp")" == "$KP_REF" ]]; then
+        return 0
+    fi
+    local tmp="$KP_DIR.new"
+    rm -rf "$tmp"
+    git init --quiet "$tmp"
+    git -C "$tmp" remote add origin "$KP_REPO"
+    git -C "$tmp" fetch --depth=1 origin "$KP_REF"
+    git -C "$tmp" checkout --quiet --detach FETCH_HEAD
+    printf '%s' "$KP_REF" > "$tmp/.kp_stamp"
     rm -rf "$KP_DIR"
-    git init --quiet "$KP_DIR"
-    git -C "$KP_DIR" remote add origin "$KP_REPO"
-    git -C "$KP_DIR" fetch --depth=1 origin "$KP_REF"
-    git -C "$KP_DIR" checkout --quiet --detach FETCH_HEAD
+    mv "$tmp" "$KP_DIR"
 }
 
 build_tools() {
     : "${KP_TARGET_COMPILE:?KP_TARGET_COMPILE must point at the aarch64-none-elf- prefix}"
     fetch_kpatch_next
+
+    # KPatch-Next's kernel Makefile hard-errors when TARGET_COMPILE is unset,
+    # and it checks this for every goal (including clean), so export it once.
+    export TARGET_COMPILE="$KP_TARGET_COMPILE"
 
     # kpimg is a freestanding aarch64 blob: needs the bare-metal toolchain.
     ( cd "$KP_DIR/kernel" && make -j"$(nproc)" )
@@ -33,11 +46,28 @@ build_tools() {
     ( cd "$KP_DIR/kernel" && make clean )
 
     # make hdr copies uapi headers, version and preset.h into tools/ and user/.
-    ( cd "$KP_DIR/kernel" && TARGET_COMPILE=placeholder make hdr )
+    ( cd "$KP_DIR/kernel" && make hdr )
+
+    # Upstream user/CMakeLists.txt hardcodes lld-only link flags
+    # ("-Wl,-icf=safe,--lto-O3"). GitHub's host linker is GNU ld, which
+    # rejects them, so strip the quoting-preserved option before building.
+    local cmk="$KP_DIR/user/CMakeLists.txt"
+    if grep -q -- '"-Wl,-icf=safe,--lto-O3"' "$cmk"; then
+        sed -i 's/"-Wl,-icf=safe,--lto-O3" //' "$cmk"
+        printf 'stripped lld-only link flags from user/CMakeLists.txt\n'
+    fi
+    if grep -q -- '"-Wl,-icf=safe,--lto-O3"' "$cmk"; then
+        printf 'failed to strip lld-only link flags from %s\n' "$cmk" >&2
+        return 1
+    fi
     ( cd "$KP_DIR/tools" && mkdir -p build && cd build &&
       cmake -DCMAKE_BUILD_TYPE=Release .. >/dev/null && make -j"$(nproc)" )
+    # Upstream user/ sources rely on transitive system headers that newer
+    # glibc/GCC no longer pull in (uid_t, uint32_t, syscall), so force them.
     ( cd "$KP_DIR/user" && mkdir -p build && cd build &&
-      cmake -DCMAKE_BUILD_TYPE=Release .. >/dev/null && make -j"$(nproc)" )
+      cmake -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_C_FLAGS="-include sys/types.h -include unistd.h -include stdint.h -include stdlib.h -include string.h" \
+        .. >/dev/null && make -j"$(nproc)" )
     install -m755 "$KP_DIR/tools/build/kptools" "$KP_DIR/kptools"
     install -m755 "$KP_DIR/user/build/kpatch"   "$KP_DIR/kpatch"
 
@@ -48,7 +78,9 @@ build_tools() {
         install -m644 "$dir/$demo.kpm" "$KP_DIR/$demo.kpm"
     done
 
-    "$KP_DIR/kptools" -v -k "$KP_DIR/kpimg"
+    # Informational only: a version read failure must not abort the build.
+    "$KP_DIR/kptools" -v -k "$KP_DIR/kpimg" ||
+        printf 'warning: kptools could not read kpimg (non-fatal)\n' >&2
 }
 
 patch_image() {
