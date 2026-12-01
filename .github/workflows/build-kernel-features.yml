@@ -184,7 +184,7 @@ jobs:
           bash scripts/prepare-kpatch-next.sh patch-image \
             "$RUNNER_TEMP/kernel-out/arch/arm64/boot/Image.gz-dtb" \
             "$RUNNER_TEMP/kernel-patched"
-          cp "$RUNNER_TEMP/kernel-patched/Image.kpatch.gz" \
+          cp "$RUNNER_TEMP/kernel-patched/Image.kpatch.gz-dtb" \
             "$RUNNER_TEMP/kernel-out/arch/arm64/boot/Image.gz-dtb.kpatch"
           {
             echo '### KPatch-Next'
@@ -200,7 +200,16 @@ jobs:
           MODE: ${{ inputs.mode }}
           INTEGRATIONS: ${{ inputs.integrations }}
         run: |
-          image="$RUNNER_TEMP/kernel-out/arch/arm64/boot/Image.gz-dtb"
+          set -o pipefail
+          base="$RUNNER_TEMP/kernel-out/arch/arm64/boot/Image.gz-dtb"
+          patched="$RUNNER_TEMP/kernel-patched/Image.kpatch.gz-dtb"
+          if [[ -f "$patched" ]]; then
+            image="$patched"
+            echo "packaging kpatch-injected image"
+          else
+            image="$base"
+            echo "packaging plain kernel image"
+          fi
           bash scripts/make-ak3.sh "$image" "$RUNNER_TEMP/kernel-out/features" \
             "$DEVICE" "$DEVICE $MODE $INTEGRATIONS kernel"
           ls -l "$RUNNER_TEMP/kernel-out/features"
@@ -239,9 +248,55 @@ jobs:
             ${{ runner.temp }}/rekernel-verify.log
             ${{ runner.temp }}/kernel-build.log
 
-      - name: Upload failed build log
-        if: failure() && steps.compile.outcome == 'failure'
+      - name: Collect failure diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/diagnostics"
+          {
+            echo '# Failure diagnostics'
+            echo
+            echo '| field | value |'
+            echo '| --- | --- |'
+            echo '| device | ${{ inputs.device }} |'
+            echo '| mode | ${{ inputs.mode }} |'
+            echo '| integrations | ${{ inputs.integrations }} |'
+            echo '| droidspaces | ${{ inputs.droidspaces }} |'
+            echo '| rekernel_ref | ${{ env.REKERNEL_REF }} |'
+            echo '| kpatch_ref | ${{ env.KP_REF }} |'
+            echo '| kpms | ${{ inputs.kpms }} |'
+            echo '| strict_warnings | ${{ inputs.strict_warnings }} |'
+            echo '| sha | ${{ github.sha }} |'
+            echo '| run | ${{ github.run_id }} |'
+            echo
+          } > "$RUNNER_TEMP/diagnostics/SUMMARY.md"
+
+          for f in rekernel-apply.log rekernel-verify.log kernel-build.log; do
+            if [[ -f "$RUNNER_TEMP/$f" ]]; then
+              cp "$RUNNER_TEMP/$f" "$RUNNER_TEMP/diagnostics/"
+            fi
+          done
+          for f in build-info.txt .config; do
+            if [[ -f "$RUNNER_TEMP/kernel-out/$f" ]]; then
+              cp "$RUNNER_TEMP/kernel-out/$f" "$RUNNER_TEMP/diagnostics/"
+            fi
+          done
+          if [[ -f "$RUNNER_TEMP/kernel-patched/kpatch-info.txt" ]]; then
+            cp "$RUNNER_TEMP/kernel-patched/kpatch-info.txt" "$RUNNER_TEMP/diagnostics/"
+          fi
+          # Save the toolchain probe output so version mismatches are visible.
+          "${KP_TARGET_COMPILE:-/nonexistent}gcc" --version > "$RUNNER_TEMP/diagnostics/toolchain.txt" 2>&1 || true
+          ls -la "$RUNNER_TEMP/diagnostics"
+
+      - name: Upload failure diagnostics
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ inputs.device }}-${{ inputs.mode }}-${{ inputs.integrations }}-failed-build-log
-          path: ${{ runner.temp }}/kernel-build.log
+          name: ${{ inputs.device }}-${{ inputs.mode }}-${{ inputs.integrations }}-failure-diagnostics
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/diagnostics
+            ${{ runner.temp }}/kernel-build.log
+            ${{ runner.temp }}/rekernel-apply.log
+            ${{ runner.temp }}/rekernel-verify.log
