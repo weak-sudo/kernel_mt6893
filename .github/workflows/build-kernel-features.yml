@@ -51,14 +51,11 @@ on:
         description: '把警告当错误 / Treat warnings as errors（首次运行失败请取消勾选）'
         type: boolean
         default: false
-      ak3_only:
-        description: '只上传 AK3 刷机包，跳过完整内核产物 / Upload AK3 zip only (skip full artifacts)'
-        type: boolean
-        default: true
-      upload_logs:
-        description: '上传构建日志（成功时也上传）/ Upload build logs even on success'
-        type: boolean
-        default: true
+      localversion:
+        description: '内核名称后缀，如 MyKernel（留空则用默认）/ Kernel name suffix, e.g. MyKernel'
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -165,6 +162,7 @@ jobs:
           DROIDSPACES: ${{ inputs.droidspaces }}
           INTEGRATIONS: ${{ inputs.integrations }}
           WERROR: ${{ inputs.strict_warnings }}
+          LOCALVERSION: ${{ inputs.localversion }}
           REKERNEL_REF: ${{ env.REKERNEL_REF }}
           KP_REF: ${{ env.KP_REF }}
         run: |
@@ -178,7 +176,7 @@ jobs:
           {
             echo '### ${{ inputs.device }} / ${{ inputs.mode }} / ${{ inputs.integrations }}'
             echo '```'
-            grep -E '^CONFIG_(REKERNEL|KALLSYMS|KALLSYMS_ALL|DEBUG_KERNEL|IKCONFIG|IKCONFIG_PROC|FREEZER|CGROUP_FREEZER|KSU)' \
+            grep -E '^CONFIG_(REKERNEL|KALLSYMS|KALLSYMS_ALL|DEBUG_KERNEL|IKCONFIG|IKCONFIG_PROC|FREEZER|CGROUP_FREEZER|KSU|LOCALVERSION)' \
               "$RUNNER_TEMP/kernel-out/.config" || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
@@ -219,7 +217,7 @@ jobs:
             echo "packaging plain kernel image"
           fi
           bash scripts/make-ak3.sh "$image" "$RUNNER_TEMP/kernel-out/features" \
-            "$DEVICE" "$DEVICE $MODE $INTEGRATIONS kernel"
+            "$DEVICE" "$DEVICE $MODE $INTEGRATIONS kernel" "$INTEGRATIONS"
           ls -l "$RUNNER_TEMP/kernel-out/features"
 
       - name: Stage artifacts
@@ -246,29 +244,12 @@ jobs:
       - name: Upload AnyKernel3 zip
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ inputs.device }}-AK3-${{ inputs.integrations }}-${{ github.sha }}
+          name: ${{ inputs.device }}-AnyKernel3-${{ inputs.integrations }}-${{ github.sha }}
           if-no-files-found: error
           retention-days: 30
-          path: ${{ runner.temp }}/kernel-out/features/${{ inputs.device }}-AK3.zip
-
-      - name: Upload kernel
-        if: ${{ !inputs.ak3_only }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ inputs.device }}-${{ inputs.mode }}-${{ inputs.integrations }}${{ inputs.droidspaces && '-droidspaces' || '' }}-${{ github.sha }}
-          include-hidden-files: true
-          if-no-files-found: error
-          path: |
-            ${{ runner.temp }}/kernel-out/arch/arm64/boot/Image.gz-dtb
-            ${{ runner.temp }}/kernel-out/arch/arm64/boot/Image.gz-dtb.kpatch
-            ${{ runner.temp }}/kernel-out/build-info.txt
-            ${{ runner.temp }}/kernel-out/features
-            ${{ runner.temp }}/rekernel-apply.log
-            ${{ runner.temp }}/rekernel-verify.log
-            ${{ runner.temp }}/kernel-build.log
+          path: ${{ runner.temp }}/kernel-out/features/${{ inputs.device }}-AnyKernel3-${{ inputs.integrations }}.zip
 
       - name: Collect build logs
-        if: ${{ inputs.upload_logs }}
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/build-logs"
@@ -300,6 +281,7 @@ jobs:
             echo '| kpatch_ref | ${{ env.KP_REF }} |'
             echo '| kpms | ${{ inputs.kpms }} |'
             echo '| strict_warnings | ${{ inputs.strict_warnings }} |'
+            echo '| localversion | ${{ inputs.localversion }} |'
             echo '| sha | ${{ github.sha }} |'
             echo '| run | ${{ github.run_id }} |'
             echo
@@ -307,7 +289,6 @@ jobs:
           ls -la "$RUNNER_TEMP/build-logs"
 
       - name: Upload build logs
-        if: ${{ inputs.upload_logs }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.device }}-${{ inputs.integrations }}-logs-${{ github.sha }}
@@ -333,6 +314,7 @@ jobs:
             echo '| kpatch_ref | ${{ env.KP_REF }} |'
             echo '| kpms | ${{ inputs.kpms }} |'
             echo '| strict_warnings | ${{ inputs.strict_warnings }} |'
+            echo '| localversion | ${{ inputs.localversion }} |'
             echo '| sha | ${{ github.sha }} |'
             echo '| run | ${{ github.run_id }} |'
             echo
