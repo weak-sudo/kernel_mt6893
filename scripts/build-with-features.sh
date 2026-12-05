@@ -24,6 +24,10 @@ mode=$2
 output=$(realpath -m "$3")
 integrations=${INTEGRATIONS:-}
 localversion=${LOCALVERSION:-}
+# scripts/setlocalversion appends $CONFIG_LOCALVERSION and the inherited
+# $LOCALVERSION environment variable, so leaving it set duplicates the
+# suffix (e.g. "weak" produces -weakweak). Drop it after reading.
+unset LOCALVERSION
 case "$device" in
     chopin|ares) ;;
     *) printf 'Unsupported device: %s\n' "$device" >&2; exit 2 ;;
