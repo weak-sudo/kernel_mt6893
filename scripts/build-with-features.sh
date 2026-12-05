@@ -97,13 +97,24 @@ else
     bash scripts/configure-bakasu.sh "$output/.config" "$mode" "${kmake[@]}"
 fi
 
-# Optional custom kernel name suffix. CONFIG_LOCALVERSION is appended to the
-# version string, so "MyKernel" yields 4.14.357-openela-MyKernel[-g<sha>].
+# Optional custom kernel name. Everything after the numeric version is
+# replaced, so 4.14.357-openela-g<hash> becomes 4.14.357<localversion>.
 if [[ -n "$localversion" ]]; then
     case "$localversion" in
         -*) lv=$localversion ;;
         *)  lv="-$localversion" ;;
     esac
+
+    # Drop the vendored EXTRAVERSION (e.g. -openela) so it does not sit
+    # between the version number and the custom suffix.
+    if grep -qE '^EXTRAVERSION[[:space:]]*=' Makefile; then
+        sed -i -E 's/^EXTRAVERSION[[:space:]]*=.*/EXTRAVERSION =/' Makefile
+        printf 'cleared EXTRAVERSION in Makefile\n'
+    fi
+
+    # Stop scripts/setlocalversion from appending -g<sha>.
+    scripts/config --file "$output/.config" -d LOCALVERSION_AUTO
+
     # scripts/config appends to the final line when .config has no trailing
     # newline, silently gluing the option onto the previous entry.
     if [[ -s "$output/.config" ]] && [[ -n "$(tail -c1 "$output/.config")" ]]; then
@@ -111,11 +122,16 @@ if [[ -n "$localversion" ]]; then
     fi
     scripts/config --file "$output/.config" --set-str LOCALVERSION "$lv"
     "${kmake[@]}" olddefconfig
+
     if ! grep -Fxq "CONFIG_LOCALVERSION=\"$lv\"" "$output/.config"; then
         printf 'Failed to set CONFIG_LOCALVERSION to %s\n' "$lv" >&2
         exit 1
     fi
-    printf 'kernel name suffix: %s\n' "$lv"
+    if grep -Fxq 'CONFIG_LOCALVERSION_AUTO=y' "$output/.config"; then
+        printf 'CONFIG_LOCALVERSION_AUTO is still enabled; suffix would grow a -g<sha>\n' >&2
+        exit 1
+    fi
+    printf 'kernel name suffix: %s (EXTRAVERSION cleared, LOCALVERSION_AUTO off)\n' "$lv"
 fi
 
 # Every requested feature must survive olddefconfig/configure-bakasu, or the
