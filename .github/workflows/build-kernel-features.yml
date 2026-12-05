@@ -58,7 +58,7 @@ on:
         default: ''
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   REKERNEL_REF: ${{ inputs.rekernel_ref || '11.7' }}
@@ -248,6 +248,20 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           path: ${{ runner.temp }}/kernel-out/features/${{ inputs.device }}-AnyKernel3-${{ inputs.integrations }}.zip
+
+      - name: Publish AK3 release
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-ak3
+          name: Latest AnyKernel3 build
+          body: |
+            device: ${{ inputs.device }}
+            mode: ${{ inputs.mode }}
+            integrations: ${{ inputs.integrations }}
+            localversion: ${{ inputs.localversion }}
+            sha: ${{ github.sha }}
+          files: ${{ runner.temp }}/kernel-out/features/${{ inputs.device }}-AnyKernel3-${{ inputs.integrations }}.zip
 
       - name: Collect build logs
         shell: bash
