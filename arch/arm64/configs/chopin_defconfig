@@ -536,4 +536,4 @@ CONFIG_NET_ACT_BPF=y
 CONFIG_BPF_STREAM_PARSER=y
 CONFIG_TEST_BPF=n
 CONFIG_BPF_PRELOAD=n
-CONFIG_LSM="lockdown,yama,loadpin,safesetid,integrity,bpf"
+CONFIG_LSM="lockdown,yama,loadpin,safesetid,integrity,selinux,smack,tomoyo,apparmor,bpf"
