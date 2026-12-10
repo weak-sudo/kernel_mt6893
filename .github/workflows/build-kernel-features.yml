@@ -126,6 +126,14 @@ jobs:
 
           # BakaSU 由 prepare-bakasu.sh 落到 .bakasu/KernelSU，Kbuild 只认 drivers/kernelsu
           [[ -e drivers/kernelsu ]] || ln -sfn ../.bakasu/KernelSU/kernel drivers/kernelsu
+
+          # 这棵树自带一份旧 rekernel（drivers/net/rekernel），Re:Kernel 11.7 会再放一份
+          # 到 drivers/rekernel，两份都 obj-$(CONFIG_REKERNEL) 进 built-in.o 就 duplicate symbol
+          if [[ -f drivers/net/rekernel/rekernel.c ]]; then
+            rm -rf drivers/net/rekernel
+            sed -i '/source "drivers\/net\/rekernel\/Kconfig"/d' drivers/net/Kconfig
+            sed -i 's|^obj-\$(CONFIG_REKERNEL) += rekernel/$||' drivers/net/Makefile
+          fi
           rm -rf _wf
           # 这棵树没有 ares_defconfig，且 binder.c 自带 5.4 式 outstanding_txns 记账
           sed -i 's|^        if grep -q -- "\$pattern" "\$file"; then$|        [[ -f "$file" ]] \|\| { printf "ok   %s (no file)\n" "$what"; return 0; }\n&|' \
