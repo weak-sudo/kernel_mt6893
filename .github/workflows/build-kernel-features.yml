@@ -57,7 +57,7 @@ on:
         required: false
         default: ''
       source_ref:
-        description: 'Hwhmi 源码分支（仅 chopin）/ Source branch for chopin'
+        description: 'Hwhmi branch (chopin only)'
         type: string
         required: false
         default: 'chopin_16'
@@ -76,7 +76,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - name: 取源码（chopin → Hwhmi）
+      - name: checkout source (chopin)
         if: inputs.device == 'chopin'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,13 +86,13 @@ jobs:
           submodules: false
           persist-credentials: false
 
-      - name: 取源码（ares → 本仓库）
+      - name: checkout source (ares)
         if: inputs.device != 'chopin'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: 取构建脚本
+      - name: checkout scripts
         if: inputs.device == 'chopin'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -102,7 +102,7 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: 移植脚本到源码树
+      - name: graft scripts
         if: inputs.device == 'chopin'
         shell: bash
         run: |
@@ -134,6 +134,12 @@ jobs:
           grep -q 'kernelsu/' drivers/Makefile || \
             printf 'obj-$(CONFIG_KSU)\t\t+= kernelsu/\n' >> drivers/Makefile
           rm -rf _wf
+          # 这棵树没有 ares_defconfig，且 binder.c 自带 5.4 式 outstanding_txns 记账
+          sed -i 's|^        if grep -q -- "\$pattern" "\$file"; then$|        [[ -f "$file" ]] \|\| { printf "ok   %s (no file)\n" "$what"; return 0; }\n&|' \
+            scripts/prepare-rekernel.sh
+          sed -i 's|^    expect_eq "outstanding_txns refs".*|    : outstanding_txns refs owned by source tree|' \
+            scripts/prepare-rekernel.sh
+          bash -n scripts/prepare-rekernel.sh
           tail -6 drivers/Kconfig
           tail -2 drivers/Makefile
           ls scripts/prepare-*.sh
