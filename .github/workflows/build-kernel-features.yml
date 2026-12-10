@@ -120,23 +120,12 @@ jobs:
             [[ -f "_wf/arch/arm64/configs/$c" ]] || continue
             cp "_wf/arch/arm64/configs/$c" "arch/arm64/configs/$c"
           done
-          if ! grep -q KSU_KCONFIG drivers/Kconfig; then
-            awk -v k='\$KSU_KCONFIG' 'BEGIN{d=0}
-                 /^endmenu$/ && !d { print "config KSU_KCONFIG";
-                                      print "\tstring";
-                                      print "\toption env=\"KSU_KCONFIG\"";
-                                      print "";
-                                      print "source \"" k "\"";
-                                      print ""; d=1 }
-                 {print}' drivers/Kconfig > drivers/Kconfig.new
-            mv drivers/Kconfig.new drivers/Kconfig
-          fi
+          # Hwhmi 的 drivers/Kconfig 已自带 source "drivers/kernelsu/Kconfig"
           grep -q 'kernelsu/' drivers/Makefile || \
             printf 'obj-$(CONFIG_KSU)\t\t+= kernelsu/\n' >> drivers/Makefile
 
           # BakaSU 由 prepare-bakasu.sh 落到 .bakasu/KernelSU，Kbuild 只认 drivers/kernelsu
-          [[ -e drivers/kernelsu ]] || ln -sfn ../.bakasu/KernelSU drivers/kernelsu
-          readlink drivers/kernelsu
+          [[ -e drivers/kernelsu ]] || ln -sfn ../.bakasu/KernelSU/kernel drivers/kernelsu
           rm -rf _wf
           # 这棵树没有 ares_defconfig，且 binder.c 自带 5.4 式 outstanding_txns 记账
           sed -i 's|^        if grep -q -- "\$pattern" "\$file"; then$|        [[ -f "$file" ]] \|\| { printf "ok   %s (no file)\n" "$what"; return 0; }\n&|' \
@@ -144,9 +133,6 @@ jobs:
           sed -i 's|^    expect_eq "outstanding_txns refs".*|    : outstanding_txns refs owned by source tree|' \
             scripts/prepare-rekernel.sh
           bash -n scripts/prepare-rekernel.sh
-          tail -6 drivers/Kconfig
-          tail -2 drivers/Makefile
-          ls scripts/prepare-*.sh
 
       - name: Install build dependencies
         run: |
