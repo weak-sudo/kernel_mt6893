@@ -56,6 +56,11 @@ on:
         type: string
         required: false
         default: ''
+      source_ref:
+        description: 'Hwhmi 源码分支（仅 chopin）/ Source branch for chopin'
+        type: string
+        required: false
+        default: 'chopin_16'
 
 permissions:
   contents: write
@@ -63,15 +68,75 @@ permissions:
 env:
   REKERNEL_REF: ${{ inputs.rekernel_ref || '11.7' }}
   KP_REF: ${{ inputs.kpatch_ref || 'main' }}
+  SRC_REPO: Hwhmi/kernel_xiaomi_mt6891chopin
+  WF_REPO: weak-sudo/kernel_mt6893
 
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 取源码（chopin → Hwhmi）
+        if: inputs.device == 'chopin'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.SRC_REPO }}
+          ref: ${{ inputs.source_ref }}
+          fetch-depth: 1
+          submodules: false
+          persist-credentials: false
+
+      - name: 取源码（ares → 本仓库）
+        if: inputs.device != 'chopin'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: 取构建脚本
+        if: inputs.device == 'chopin'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.WF_REPO }}
+          ref: main
+          path: _wf
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: 移植脚本到源码树
+        if: inputs.device == 'chopin'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in prepare-bakasu.sh configure-bakasu.sh prepare-rekernel.sh \
+                   prepare-kpatch-next.sh prepare-sukisu.sh configure-sukisu.sh \
+                   build-with-features.sh make-ak3.sh; do
+            [[ -f "_wf/scripts/$f" ]] || continue
+            cp "_wf/scripts/$f" "scripts/$f"
+            chmod +x "scripts/$f"
+          done
+          mkdir -p patches
+          [[ -d _wf/patches ]] && cp -r _wf/patches/. patches/ || true
+          for c in rekernel.config kpatch.config droidspaces.config; do
+            [[ -f "_wf/arch/arm64/configs/$c" ]] || continue
+            cp "_wf/arch/arm64/configs/$c" "arch/arm64/configs/$c"
+          done
+          if ! grep -q KSU_KCONFIG drivers/Kconfig; then
+            awk -v k='\$KSU_KCONFIG' 'BEGIN{d=0}
+                 /^endmenu$/ && !d { print "config KSU_KCONFIG";
+                                      print "\tstring";
+                                      print "\toption env=\"KSU_KCONFIG\"";
+                                      print "";
+                                      print "source \"" k "\"";
+                                      print ""; d=1 }
+                 {print}' drivers/Kconfig > drivers/Kconfig.new
+            mv drivers/Kconfig.new drivers/Kconfig
+          fi
+          grep -q 'kernelsu/' drivers/Makefile || \
+            printf 'obj-$(CONFIG_KSU)\t\t+= kernelsu/\n' >> drivers/Makefile
+          rm -rf _wf
+          tail -6 drivers/Kconfig
+          tail -2 drivers/Makefile
+          ls scripts/prepare-*.sh
 
       - name: Install build dependencies
         run: |
@@ -135,15 +200,7 @@ jobs:
             tee "$RUNNER_TEMP/rekernel-verify.log"
           git add -A
           git diff --cached --stat
-          {
-            echo '### Re:Kernel integration'
-            echo '```'
-            cat "$RUNNER_TEMP/rekernel-apply.log"
-            echo '```'
-            echo '```'
-            cat "$RUNNER_TEMP/rekernel-verify.log"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^(added|updated|skipped|patched)' "$RUNNER_TEMP/rekernel-verify.log" || true
 
       - name: Build KPatch-Next components
         if: contains(inputs.integrations, 'kpatch')
@@ -173,13 +230,8 @@ jobs:
       - name: Report resulting configuration
         shell: bash
         run: |
-          {
-            echo '### ${{ inputs.device }} / ${{ inputs.mode }} / ${{ inputs.integrations }}'
-            echo '```'
-            grep -E '^CONFIG_(REKERNEL|KALLSYMS|KALLSYMS_ALL|DEBUG_KERNEL|IKCONFIG|IKCONFIG_PROC|FREEZER|CGROUP_FREEZER|KSU|LOCALVERSION)' \
-              "$RUNNER_TEMP/kernel-out/.config" || true
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^CONFIG_(REKERNEL|KALLSYMS|KALLSYMS_ALL|DEBUG_KERNEL|IKCONFIG|IKCONFIG_PROC|FREEZER|CGROUP_FREEZER|KSU|LOCALVERSION)' \
+            "$RUNNER_TEMP/kernel-out/.config" || true
 
       - name: Inject KPatch-Next into the built image
         if: contains(inputs.integrations, 'kpatch')
@@ -192,12 +244,7 @@ jobs:
             "$RUNNER_TEMP/kernel-patched"
           cp "$RUNNER_TEMP/kernel-patched/Image.kpatch.gz-dtb" \
             "$RUNNER_TEMP/kernel-out/arch/arm64/boot/Image.gz-dtb.kpatch"
-          {
-            echo '### KPatch-Next'
-            echo '```'
-            cat "$RUNNER_TEMP/kernel-patched/kpatch-info.txt"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/kernel-patched/kpatch-info.txt"
 
       - name: Package AnyKernel3 zip
         shell: bash
